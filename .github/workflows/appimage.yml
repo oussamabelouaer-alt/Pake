@@ -1,0 +1,80 @@
+name: Build AppImage
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the AppImages to"
+        required: true
+        default: "pake-appimage-1"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }} AppImage
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: YouTube
+            url: https://www.youtube.com
+          - name: Instagram
+            url: https://www.instagram.com
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
+        with:
+          mode: build
+
+      - name: Setup mold linker
+        uses: rui314/setup-mold@v1
+
+      - name: Build CLI
+        run: pnpm run cli:build
+
+      - name: Build AppImage
+        env:
+          APP_URL: ${{ matrix.url }}
+          APP_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          node dist/cli.js "$APP_URL" --name "$APP_NAME" --targets appimage
+          mkdir -p output
+          find . -name "*.AppImage" -not -path "./node_modules/*" -print -exec cp {} output/ \;
+          ls -la output
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-AppImage
+          path: output/*.AppImage
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List files
+        run: ls -laR artifacts
+
+      - name: Publish release with AppImages
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: Pake AppImages
+          body: YouTube and Instagram desktop apps built with Pake CLI (AppImage, x86_64).
+          files: artifacts/*.AppImage
+          fail_on_unmatched_files: true
